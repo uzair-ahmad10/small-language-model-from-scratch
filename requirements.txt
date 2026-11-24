@@ -1,0 +1,16 @@
+# Framework for neural network
+torch
+
+# to create the interface
+chainlit
+
+# Hugging face library to download the data
+datasets
+
+# Library for tokenization
+tiktoken
+
+numpy
+tqdm
+matplotlib
+contextlib

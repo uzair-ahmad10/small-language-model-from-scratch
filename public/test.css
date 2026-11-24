@@ -1,0 +1,17 @@
+
+/* Target the right-hand container holding the login image */
+div:has(> img[alt*="login"]),
+div:has(> img[src*="login.png"]) {
+  background-color:  transparent !important; /* Replace with your desired background color */
+  z-index: 100 !important;
+}
+
+/* Force full RGB color and sharpness on the login image */
+img[src*="login.png"],
+img[alt*="login"] {
+  filter: none !important;
+  -webkit-filter: none !important;
+  opacity: 1 !important;
+}
+
+

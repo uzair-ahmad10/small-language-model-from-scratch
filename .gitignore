@@ -1,0 +1,25 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# model file 
+best_model_params.pt
+best_sft_model.pt
+
+# database file
+chainlit.db
+chainlit_sft.db
+
+# dataset bonary file
+train.bin
+validation.bin
+
+# environment variables file
+.env

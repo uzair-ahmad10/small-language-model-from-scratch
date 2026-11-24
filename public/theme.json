@@ -1,0 +1,14 @@
+{
+  "variables": {
+    "light": {
+      "--primary": "18 90% 60%",
+      "--primary-foreground": "0 0% 100%",
+      "--ring": "18 90% 60%"
+    },
+    "dark": {
+      "--primary": "18 90% 65%",
+      "--primary-foreground": "0 0% 10%",
+      "--ring": "18 90% 65%"
+    }
+  }
+}
