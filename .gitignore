@@ -12,6 +12,10 @@ wheels/
 # model file 
 best_model_params.pt
 best_sft_model.pt
+pretrain-128.pt
+sft-128.pt
+pretrain-512.pt
+sft-512.pt
 
 # database file
 chainlit.db

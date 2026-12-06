@@ -1,13 +1,13 @@
 import os
-import chainlit as cl
-from chainlit.data.sql_alchemy import SQLAlchemyDataLayer
-from chainlit.types import ThreadDict
-from chainlit.step import StepDict
-import torch
-import tiktoken
-from slm import GPT, config
 import json
-
+import torch
+import asyncio
+import tiktoken
+import chainlit as cl
+from chainlit.step import StepDict
+from chainlit.types import ThreadDict
+from utils import get_cached_model, _run_generate_sync
+from chainlit.data.sql_alchemy import SQLAlchemyDataLayer
 
 
 class CustomSQLAlchemyDataLayer(SQLAlchemyDataLayer):
@@ -35,14 +35,15 @@ class CustomSQLAlchemyDataLayer(SQLAlchemyDataLayer):
 
 
 # Load the model
+# model = GPT(config)
+# model.load_state_dict(torch.load("best_model_params.pt", map_location=device))
+# model.to(device)
+# model.eval()
+
 device = "cuda" if torch.cuda.is_available() else "cpu"
-model = GPT(config)
-model.load_state_dict(torch.load("best_model_params.pt", map_location=device))
-model.to(device)
-model.eval()
 
 enc = tiktoken.get_encoding("gpt2")
-
+eot_token  = enc.eot_token
 
 # Helper to send UI Modes (reused in both start and resume)
 async def setup_ui_modes():
@@ -61,14 +62,25 @@ async def setup_ui_modes():
         id="tokens",
         name="Tokens",
         options=[
-            cl.ModeOption(id="50", name="50 Tokens", icon="square-stack"),
-            cl.ModeOption(id="100", name="100 Tokens", icon="square-stack"),
-            cl.ModeOption(id="150", name="150 Tokens", icon="square-stack"),
-            cl.ModeOption(id="200", name="200 Tokens", icon="square-stack"),
+            cl.ModeOption(id="64", name="64 Tokens", icon="square-stack"),
+            cl.ModeOption(id="128", name="128 Tokens", icon="square-stack"),
+            cl.ModeOption(id="256", name="256 Tokens", icon="square-stack"),
+            cl.ModeOption(id="512", name="512 Tokens", icon="square-stack"),
         ],
     )
 
-    await cl.context.emitter.set_modes([temperature_mode, token_mode])
+    model_selection = cl.Mode(
+        id="models",
+        name="Models",
+        options=[
+            cl.ModeOption(id="pretrain-128.pt", name="Pretrain-128", icon="brain-circuit"),
+            cl.ModeOption(id="sft-128.pt", name="SFT-128", icon="bot"),
+            cl.ModeOption(id="pretrain-512.pt", name="Pretrain-512", icon="brain-circuit"),
+            cl.ModeOption(id="sft-512.pt", name="SFT-512", icon="bot")
+        ]
+    )
+
+    await cl.context.emitter.set_modes([temperature_mode, token_mode, model_selection])
 
 
 # Data Persistence Layer (SQLite)
@@ -94,7 +106,7 @@ def auth_callback(username: str, password: str):
 
 # Story Generation Step
 @cl.step(type="tool", name="Generating story")
-async def generate_story(prompt: str, temperature: float, max_new_tokens: int) -> str:
+async def generate_story(prompt: str, temperature: float, max_new_tokens: int, MODEL_NAME:str) -> str:
     with cl.Step(name="Tokenizing", type="tool") as tok_step:
         input_ids = (
             torch.tensor(enc.encode_ordinary(prompt), dtype=torch.long)
@@ -104,17 +116,25 @@ async def generate_story(prompt: str, temperature: float, max_new_tokens: int) -
         tok_step.output = f"{input_ids.shape[1]} tokens"
 
     with cl.Step(name="Model forward pass", type="llm") as gen_step:
-        with torch.no_grad():
-            output_ids = model.generate(
-                input_ids,
-                max_new_tokens=max_new_tokens,
-                temperature=temperature,
-                top_k=50,
-            )
+
+        model = get_cached_model(MODEL_NAME)
+        model.to(device)
+        model.eval()
+
+        output_ids = await asyncio.to_thread(_run_generate_sync, model, input_ids, max_new_tokens, temperature)
+        
         gen_step.output = f"{output_ids.shape[1]} tokens generated"
 
+        output_ids = output_ids.squeeze().tolist()
+
+        if eot_token in output_ids and (not ("pretrain" in MODEL_NAME)):
+            eot_token_index = output_ids.index(eot_token)
+            output_ids = output_ids[:eot_token_index]
+
+
+
     with cl.Step(name="Decoding", type="tool") as dec_step:
-        text = enc.decode(output_ids.squeeze().tolist())
+        text = enc.decode(output_ids)
         dec_step.output = text[:100] + "…"
     return text
 
@@ -150,11 +170,12 @@ async def on_message(message: cl.Message):
 
     raw_temp = message.modes.get("temperature") if message.modes else None
     raw_tokens = message.modes.get("tokens") if message.modes else None
+    model_name = message.modes.get("models") if message.modes else "pretrain-512.pt"
 
     temperature = float(raw_temp) if raw_temp is not None else 0.8
     max_new_tokens = int(raw_tokens) if raw_tokens is not None else 128
 
-    generated_text = await generate_story(message.content, temperature, max_new_tokens)
+    generated_text = await generate_story(message.content, temperature, max_new_tokens, model_name)
 
     response = cl.Message(content="", author="StoryBee")
     await response.send()
