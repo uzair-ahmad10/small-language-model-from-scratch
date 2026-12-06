@@ -30,6 +30,7 @@ The project demonstrates the following end-to-end workflow:
 - Instruction-focused supervised fine-tuning (SFT)
 - Prompt masking for SFT so prompt tokens do not contribute to the loss
 - Automatic checkpoint selection based on validation loss
+- Runtime selection and caching of 128-token and 512-token pretraining/SFT checkpoints
 - Interactive Chainlit interfaces with:
   - Password authentication
   - Temperature selection
@@ -46,7 +47,7 @@ The project demonstrates the following end-to-end workflow:
 
 ### Pretrained Story App
 
-[app.py](app.py) loads `best_model_params.pt` and provides general story completion. It uses the UI label **StoryBee** and is backed by `chainlit.db`.
+[app.py](app.py) provides general story completion and lets users select between four available checkpoint variants: `pretrain-128.pt`, `sft-128.pt`, `pretrain-512.pt`, and `sft-512.pt`. Loaded models are cached per checkpoint to avoid repeated disk loads. It uses the UI label **StoryBee** and is backed by `chainlit.db`.
 
 Run it from the project root:
 
@@ -88,7 +89,7 @@ The shared architecture in [slm.py](slm.py) is also mirrored by the training mod
 | Setting | Value |
 |---|---:|
 | Vocabulary size | 50,257 |
-| Context window | 128 tokens |
+| Context window | 128 or 512 tokens |
 | Transformer layers | 6 |
 | Attention heads | 6 |
 | Embedding size | 384 |
@@ -115,15 +116,16 @@ Generation:
 - Uses multinomial sampling
 - Supports temperature scaling
 - Supports top-k filtering with `top_k=50`
-- Truncates context to the final 128 tokens
+- Truncates context to the final 128 or 512 tokens, depending on the selected checkpoint
+- Checks for and stops at the GPT-2 end-of-text token for fine-tuned checkpoint output
 
-The UI provides temperature values of `0.2`, `0.8`, `1.0`, and `1.5`, and output lengths of `50`, `100`, `150`, and `200` tokens.
+The UI provides temperature values of `0.2`, `0.8`, `1.0`, and `1.5`, output lengths of `64`, `128`, `256`, and `512` tokens, and a checkpoint selector for 128-token and 512-token pretraining and fine-tuned models.
 
 ---
 
 ## Data
 
-### Prettraining Graph
+### Pretraining Graph - 128
 ![Pretraining Graph](/result/training_validation_plot.png)
 
 ### Pretraining Data
@@ -139,6 +141,9 @@ The pretraining pipeline uses Hugging Face's `roneneldan/TinyStories` dataset.
 - Training batches use random 128-token windows.
 
 Data preparation is implemented in [pretraining/data.py](pretraining/data.py).
+
+### Supervised Fine-Tuning Graph - 512
+![Instruction Finetuning Graph](result/sft-512.png)
 
 ### Supervised Fine-Tuning Data
 
@@ -169,6 +174,9 @@ The repository includes both executable Python modules and Jupyter notebooks:
 
 - [notebooks/slm.ipynb](notebooks/slm.ipynb): pretraining experiment
 - [notebooks/sft.ipynb](notebooks/sft.ipynb): instruction fine-tuning experiment
+- [notebooks/slm_512.ipynb](notebooks/slm_512.ipynb): 512-token-context pretraining experiment
+- [notebooks/sft_512.ipynb](notebooks/sft_512.ipynb): 512-token-context instruction fine-tuning experiment
+- [utils.py](utils.py): model validation, loading, caching, and synchronous generation helpers
 - [pretraining/train.py](pretraining/train.py): pretraining script
 - [pretraining/model.py](pretraining/model.py): pretraining model implementation
 - [pretraining/data.py](pretraining/data.py): pretraining dataset preparation
@@ -317,7 +325,7 @@ Start Jupyter:
 jupyter notebook
 ```
 
-Open `notebooks/slm.ipynb` for pretraining and `notebooks/sft.ipynb` for fine-tuning. The notebooks document and execute the workflow interactively.
+Open `notebooks/slm.ipynb` and `notebooks/slm_512.ipynb` for 128- and 512-token pretraining experiments. Use `notebooks/sft.ipynb` and `notebooks/sft_512.ipynb` for the corresponding instruction fine-tuning experiments. The notebooks document and execute the workflow interactively.
 
 The Python training scripts are organized for modular use. Note that `pretraining/data.py` and `pretraining/train.py` currently contain cross-import dependencies and should be executed with the repository root on `sys.path`; the notebooks provide a complete, tested interactive workflow.
 
@@ -331,6 +339,7 @@ Small Language Model/
 |-- sft_app.py                # Fine-tuned-model Chainlit app
 |-- main.py                   # Minimal project entry/demo script
 |-- slm.py                    # Shared inference GPT architecture/configuration
+|-- utils.py                  # Checkpoint loading, model caching, and generation
 |-- db.py                     # Creates the pretrained app SQLite schema
 |-- sft_db.py                 # Creates the fine-tuned app SQLite schema
 |-- pretraining/
@@ -343,12 +352,17 @@ Small Language Model/
 |   `-- train.py              # Supervised fine-tuning loop
 |-- notebooks/
 |   |-- slm.ipynb             # Pretraining notebook
-|   `-- sft.ipynb             # Instruction fine-tuning notebook
+|   |-- sft.ipynb             # Instruction fine-tuning notebook
+|   |-- slm_512.ipynb         # 512-token pretraining notebook
+|   `-- sft_512.ipynb         # 512-token fine-tuning notebook
 |-- public/                   # Chainlit logos, starter icons, CSS, and theme
 |-- result/
-|   `-- training_validation_plot.png
-|-- best_model_params.pt      # Best pretrained checkpoint
-|-- best_sft_model.pt         # Best fine-tuned checkpoint
+|   |-- training_validation_plot.png
+|   `-- sft-512.png
+|-- pretrain-128.pt           # 128-token pretrained checkpoint
+|-- sft-128.pt                # 128-token fine-tuned checkpoint
+|-- pretrain-512.pt           # 512-token pretrained checkpoint
+|-- sft-512.pt                # 512-token fine-tuned checkpoint
 |-- chainlit.db               # Pretrained app chat database
 |-- chainlit_sft.db           # Fine-tuned app chat database
 |-- train.bin                 # Pretraining token stream
@@ -395,7 +409,7 @@ On chat resume:
 - Add explicit `torch.manual_seed` calls before training if reproducible outputs are required.
 - The saved checkpoints should be loaded with the same GPT configuration used during training:
   - 50,257 vocabulary entries
-  - 128-token context
+  - 128- or 512-token context, depending on the selected checkpoint
   - 6 layers
   - 6 heads
   - 384 embedding dimensions
@@ -415,7 +429,7 @@ On chat resume:
 
 ## Limitations
 
-- The context window is limited to 128 GPT-2 tokens.
+- The context window is limited to 128 or 512 GPT-2 tokens, depending on the selected checkpoint.
 - Story quality depends on the TinyStories dataset and checkpoint quality.
 - Sampling can produce inconsistent or repetitive text.
 - The fine-tuning dataset and model are intended primarily for simple children's stories.
